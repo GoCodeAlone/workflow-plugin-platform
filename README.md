@@ -128,7 +128,7 @@ renders:
 Build locally:
 
 ```sh
-GOPRIVATE=github.com/GoCodeAlone/* go build -o bin/workflow-plugin-platform ./cmd/workflow-plugin-platform
+GOPRIVATE=github.com/GoCodeAlone/* go build -ldflags "-X github.com/GoCodeAlone/workflow-plugin-platform/internal.Version=v0.1.1" -o bin/workflow-plugin-platform ./cmd/workflow-plugin-platform
 ```
 
 Run tests:
