@@ -119,6 +119,27 @@ func TestReleaseWorkflowUsesHostedRunners(t *testing.T) {
 	}
 }
 
+func TestReleaseWorkflowDispatchesActualPluginName(t *testing.T) {
+	manifestBytes, err := os.ReadFile(repoFile(t, "plugin.json"))
+	if err != nil {
+		t.Fatalf("read plugin.json: %v", err)
+	}
+	var manifest struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("parse plugin.json: %v", err)
+	}
+	workflow, err := os.ReadFile(repoFile(t, filepath.Join(".github", "workflows", "release.yml")))
+	if err != nil {
+		t.Fatalf("read release workflow: %v", err)
+	}
+	want := `{"plugin": "` + manifest.Name + `", "tag": "${{ github.ref_name }}"}`
+	if !strings.Contains(string(workflow), want) {
+		t.Fatalf("release workflow dispatch payload must identify plugin %q", manifest.Name)
+	}
+}
+
 func TestReleaseArtifactVerifierRejectsMismatchedArchivePath(t *testing.T) {
 	tmp := t.TempDir()
 	pluginPath := filepath.Join(tmp, "plugin.json")
