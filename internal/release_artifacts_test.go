@@ -105,6 +105,20 @@ func TestReleaseWorkflowRunsGeneratedArtifactVerifier(t *testing.T) {
 	}
 }
 
+func TestReleaseWorkflowUsesHostedRunners(t *testing.T) {
+	workflow, err := os.ReadFile(repoFile(t, filepath.Join(".github", "workflows", "release.yml")))
+	if err != nil {
+		t.Fatalf("read release workflow: %v", err)
+	}
+	content := string(workflow)
+	if strings.Contains(content, "self-hosted") {
+		t.Fatalf("release workflow must not require self-hosted runners; repo has no self-hosted runners")
+	}
+	if !strings.Contains(content, "runs-on: ubuntu-latest") {
+		t.Fatalf("release workflow must use GitHub-hosted ubuntu-latest runners")
+	}
+}
+
 func TestReleaseArtifactVerifierRejectsMismatchedArchivePath(t *testing.T) {
 	tmp := t.TempDir()
 	pluginPath := filepath.Join(tmp, "plugin.json")
