@@ -7,6 +7,16 @@ import (
 	platformv1 "github.com/GoCodeAlone/workflow-plugin-platform/proto/gen/platform/v1"
 )
 
+func TestProtoToMapPreservesValidationCriticalDefaults(t *testing.T) {
+	m, err := protoToMap(&platformv1.AutoscalingConfig{MinCapacity: 5})
+	if err != nil {
+		t.Fatalf("protoToMap returned error: %v", err)
+	}
+	if _, ok := m["max_capacity"]; !ok {
+		t.Fatalf("max_capacity default missing from protoToMap output: %#v", m)
+	}
+}
+
 func TestTypedTemplateIntentOutput(t *testing.T) {
 	out := typedTemplateIntentOutput("render", "step.platform_template", &platformv1.PlatformTemplateStepConfig{
 		Template: "hello {{name}} {{missing}}",

@@ -54,6 +54,9 @@ func TestPluginDownloadBasenamesMatchGoReleaserTemplate(t *testing.T) {
 	if strings.Contains(content, "- windows") && !hasWindowsDownload {
 		t.Fatalf("GoReleaser builds Windows archives but plugin.json does not advertise Windows downloads")
 	}
+	if !strings.Contains(content, "files:") || !strings.Contains(content, "- plugin.json") {
+		t.Fatalf("GoReleaser archive must include plugin.json for wfctl archive install")
+	}
 
 	for _, download := range manifest.Downloads {
 		want := "workflow-plugin-platform_" + download.OS + "_" + download.Arch

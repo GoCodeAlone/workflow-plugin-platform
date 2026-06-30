@@ -274,7 +274,7 @@ func protoToMap(msg proto.Message) (map[string]any, error) {
 	if msg == nil {
 		return nil, nil
 	}
-	b, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(msg)
+	b, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(msg)
 	if err != nil {
 		return nil, fmt.Errorf("protoToMap: marshal: %w", err)
 	}

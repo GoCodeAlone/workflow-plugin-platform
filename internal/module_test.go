@@ -63,6 +63,19 @@ func TestGenericModuleDescribeRedactsTypedStringMaps(t *testing.T) {
 	}
 }
 
+func TestGenericModuleValidateRejectsFractionalAutoscalingCapacity(t *testing.T) {
+	module := newGenericModule("scale", "platform.autoscaling", map[string]any{"min_capacity": 1.9, "max_capacity": 2})
+
+	result, err := module.InvokeMethod("validate", nil)
+	if err != nil {
+		t.Fatalf("InvokeMethod validate returned error: %v", err)
+	}
+	issues := result["issues"].([]string)
+	if !containsStringValue(issues, "min_capacity must be an integer") {
+		t.Fatalf("issues = %#v", issues)
+	}
+}
+
 func TestGenericModuleValidateRejectsInvalidAutoscalingRange(t *testing.T) {
 	module := newGenericModule("scale", "platform.autoscaling", map[string]any{"min_capacity": 5, "max_capacity": 2})
 
@@ -106,6 +119,23 @@ func TestGenericModuleUnknownMethodReturnsError(t *testing.T) {
 	module := newGenericModule("prod", "platform.context", nil)
 	if _, err := module.InvokeMethod("mutate", nil); err == nil {
 		t.Fatal("InvokeMethod unknown method returned nil error")
+	}
+}
+
+func TestIaCStateDeepCopiesTypedNestedState(t *testing.T) {
+	module := newIaCStateModule("state", nil)
+	typedNested := map[string]string{"image": "nginx"}
+	if _, err := module.InvokeMethod("set_state", map[string]any{"key": "app", "value": map[string]any{"typed": typedNested}}); err != nil {
+		t.Fatalf("set_state returned error: %v", err)
+	}
+	typedNested["image"] = "mutated"
+	got, err := module.InvokeMethod("get_state", map[string]any{"key": "app"})
+	if err != nil {
+		t.Fatalf("get_state returned error: %v", err)
+	}
+	storedTyped := got["value"].(map[string]any)["typed"].(map[string]any)
+	if storedTyped["image"] != "nginx" {
+		t.Fatalf("typed nested state was mutated: %#v", storedTyped)
 	}
 }
 

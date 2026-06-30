@@ -156,8 +156,14 @@ func validateIntentModule(name, moduleType string, config map[string]any) ([]str
 	}
 	switch moduleType {
 	case "platform.autoscaling":
-		min, hasMin := intValue(config["min_capacity"])
-		max, hasMax := intValue(config["max_capacity"])
+		min, hasMin, minIssue := capacityValue(config["min_capacity"], "min_capacity")
+		max, hasMax, maxIssue := capacityValue(config["max_capacity"], "max_capacity")
+		if minIssue != "" {
+			issues = append(issues, minIssue)
+		}
+		if maxIssue != "" {
+			issues = append(issues, maxIssue)
+		}
 		if hasMin && hasMax && min > max {
 			issues = append(issues, "min_capacity must be less than or equal to max_capacity")
 		}
@@ -245,18 +251,23 @@ func isSensitiveKey(key string) bool {
 	return false
 }
 
-func intValue(value any) (int, bool) {
+func capacityValue(value any, field string) (int, bool, string) {
 	switch v := value.(type) {
+	case nil:
+		return 0, false, ""
 	case int:
-		return v, true
+		return v, true, ""
 	case int32:
-		return int(v), true
+		return int(v), true, ""
 	case int64:
-		return int(v), true
+		return int(v), true, ""
 	case float64:
-		return int(v), true
+		if v != float64(int(v)) {
+			return 0, false, field + " must be an integer"
+		}
+		return int(v), true, ""
 	default:
-		return 0, false
+		return 0, false, field + " must be an integer"
 	}
 }
 
@@ -333,6 +344,33 @@ func deepCopyValue(value any) any {
 	case []string:
 		out := make([]string, len(v))
 		copy(out, v)
+		return out
+	default:
+		return deepCopyReflectValue(value)
+	}
+}
+
+func deepCopyReflectValue(value any) any {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() {
+		return value
+	}
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.Type().Key().Kind() != reflect.String {
+			return value
+		}
+		out := make(map[string]any, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			out[iter.Key().String()] = deepCopyValue(iter.Value().Interface())
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		out := make([]any, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			out[i] = deepCopyValue(rv.Index(i).Interface())
+		}
 		return out
 	default:
 		return value
