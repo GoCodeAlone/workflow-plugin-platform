@@ -90,4 +90,4 @@ jobs:
                   repository: GoCodeAlone/workflow-registry
                   event-type: plugin-release
                   client-payload: |-
-                      {"plugin": "platform", "tag": "${{ github.ref_name }}"}
+                      {"plugin": "workflow-plugin-platform", "tag": "${{ github.ref_name }}"}
