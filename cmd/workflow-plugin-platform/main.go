@@ -6,10 +6,20 @@
 package main
 
 import (
+	platform "github.com/GoCodeAlone/workflow-plugin-platform"
 	"github.com/GoCodeAlone/workflow-plugin-platform/internal"
+	"github.com/GoCodeAlone/workflow/plugin"
 	sdk "github.com/GoCodeAlone/workflow/plugin/external/sdk"
 )
 
+func embeddedManifest() *plugin.PluginManifest {
+	return platform.EmbeddedManifest()
+}
+
 func main() {
-	sdk.Serve(internal.NewPlatformPlugin(), sdk.WithBuildVersion(sdk.ResolveBuildVersion(internal.Version)))
+	sdk.Serve(
+		internal.NewPlatformPlugin(),
+		sdk.WithManifestProvider(embeddedManifest()),
+		sdk.WithBuildVersion(sdk.ResolveBuildVersion(internal.Version)),
+	)
 }

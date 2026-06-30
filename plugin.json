@@ -1,12 +1,12 @@
 {
     "name": "workflow-plugin-platform",
     "version": "0.0.0",
-    "description": "Platform infrastructure modules: Kubernetes, ECS, DNS, networking, API gateway, autoscaling, multi-region, DigitalOcean, iac.state, app.container",
+    "description": "Provider-neutral platform intent modules: Kubernetes, ECS, DNS, networking, API gateway, autoscaling, multi-region, DigitalOcean aliases, app.container",
     "author": "GoCodeAlone",
     "license": "MIT",
     "type": "external",
     "tier": "community",
-    "minEngineVersion": "0.51.7",
+    "minEngineVersion": "0.83.3",
     "keywords": [
         "platform",
         "kubernetes",
@@ -16,7 +16,9 @@
         "autoscaling",
         "multiregion",
         "digitalocean",
-        "iac"
+        "iac",
+        "intent",
+        "dry-run"
     ],
     "homepage": "https://github.com/GoCodeAlone/workflow-plugin-platform",
     "repository": "https://github.com/GoCodeAlone/workflow-plugin-platform",
@@ -40,7 +42,6 @@
             "platform.do_app",
             "platform.do_database",
             "app.container",
-            "iac.state",
             "argo.workflows"
         ],
         "stepTypes": [

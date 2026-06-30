@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	platformv1 "github.com/GoCodeAlone/workflow-plugin-platform/proto/gen/platform/v1"
 	pb "github.com/GoCodeAlone/workflow/plugin/external/proto"
 	sdk "github.com/GoCodeAlone/workflow/plugin/external/sdk"
-	platformv1 "github.com/GoCodeAlone/workflow-plugin-platform/proto/gen/platform/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -46,7 +47,6 @@ func (p *platformPlugin) ContractRegistry() *pb.ContractRegistry {
 		moduleContract("platform.do_app", "workflow.plugins.platform.v1.DOAppConfig"),
 		moduleContract("platform.do_database", "workflow.plugins.platform.v1.DODatabaseConfig"),
 		moduleContract("app.container", "workflow.plugins.platform.v1.ContainerConfig"),
-		moduleContract("iac.state", "workflow.plugins.platform.v1.IaCStateConfig"),
 		moduleContract("argo.workflows", "workflow.plugins.platform.v1.ArgoWorkflowsConfig"),
 
 		// ── Step contracts ────────────────────────────────────────────────────
@@ -273,7 +273,7 @@ func protoToMap(msg proto.Message) (map[string]any, error) {
 	if msg == nil {
 		return nil, nil
 	}
-	b, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(msg)
+	b, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(msg)
 	if err != nil {
 		return nil, fmt.Errorf("protoToMap: marshal: %w", err)
 	}
@@ -451,15 +451,6 @@ func (p *platformPlugin) CreateTypedModule(typeName, name string, config *anypb.
 				}
 				return newGenericModule(n, typeName, m), nil
 			}).CreateTypedModule(typeName, name, config)
-	case "iac.state":
-		return sdk.NewTypedModuleFactory(typeName, &platformv1.IaCStateConfig{},
-			func(n string, cfg *platformv1.IaCStateConfig) (sdk.ModuleInstance, error) {
-				m, err := protoToMap(cfg)
-				if err != nil {
-					return nil, err
-				}
-				return newIaCStateModule(n, m), nil
-			}).CreateTypedModule(typeName, name, config)
 	case "argo.workflows":
 		return sdk.NewTypedModuleFactory(typeName, &platformv1.ArgoWorkflowsConfig{},
 			func(n string, cfg *platformv1.ArgoWorkflowsConfig) (sdk.ModuleInstance, error) {
@@ -516,14 +507,41 @@ func (p *platformPlugin) CreateTypedStep(typeName, name string, config *anypb.An
 
 // ── Typed step factory helpers ────────────────────────────────────────────────
 //
-// Each handler populates the typed proto output with the same Status and
-// Message the legacy genericStep.Execute returns. The proto output messages
-// use dedicated typed fields (Status, Message, etc.) rather than a generic
-// map, so the schema differs from the legacy map output (which also includes
-// step_type, module, and resource keys). Both paths convey the same
-// operational meaning. The underlying operations are still stubs (TODO)
-// identical to the legacy path; once real provisioning logic is implemented
-// the typed handlers should be updated together with genericStep.Execute.
+// Typed handlers use the same provider-neutral intent semantics as the legacy
+// map path: they render or plan platform intent and never mutate provider
+// resources.
+
+func typedTemplateIntentOutput(name, typeName string, cfg *platformv1.PlatformTemplateStepConfig, input *platformv1.PlatformTemplateStepInput) *platformv1.PlatformTemplateStepOutput {
+	config := map[string]any{}
+	if cfg != nil {
+		config["module"] = cfg.GetModule()
+		config["template"] = cfg.GetTemplate()
+		config["vars"] = cfg.GetVars()
+	}
+	if input != nil {
+		config["vars"] = mergeVars(mapStringValues(config["vars"]), input.GetVars())
+	}
+	out := renderTemplateOutput(name, typeName, config)
+	return &platformv1.PlatformTemplateStepOutput{Status: stringValue(out["status"]), Rendered: stringValue(out["rendered"])}
+}
+
+func typedK8sIntentOutput(name, typeName string, cfg *platformv1.K8SStepConfig) *platformv1.K8SStepOutput {
+	out := platformIntentOutput(name, typeName, map[string]any{"module": cfg.GetModule(), "resource": cfg.GetResource()})
+	return &platformv1.K8SStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), Resources: map[string]string{"external_effect": "none"}}
+}
+
+func typedDOIntentOutput(name, typeName string, cfg *platformv1.DOStepConfig) *platformv1.DOStepOutput {
+	out := platformIntentOutput(name, typeName, map[string]any{"module": cfg.GetModule(), "app_id": cfg.GetAppId(), "component": cfg.GetComponent()})
+	return &platformv1.DOStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), DeploymentId: stringValue(out["resource"]), Logs: []string{"external_effect=none"}}
+}
+
+func typedIntentMessage(out map[string]any) string {
+	message := stringValue(out["message"])
+	if !strings.Contains(message, "external_effect=none") {
+		message += "; external_effect=none"
+	}
+	return message
+}
 
 func typedPlatformTemplateStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, error) {
 	return sdk.NewTypedStepFactory(
@@ -531,16 +549,7 @@ func typedPlatformTemplateStep(typeName, name string, config *anypb.Any) (sdk.St
 		&platformv1.PlatformTemplateStepConfig{},
 		&platformv1.PlatformTemplateStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.PlatformTemplateStepConfig, *platformv1.PlatformTemplateStepInput]) (*sdk.TypedStepResult[*platformv1.PlatformTemplateStepOutput], error) {
-			module := ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-			}
-			return &sdk.TypedStepResult[*platformv1.PlatformTemplateStepOutput]{
-				Output: &platformv1.PlatformTemplateStepOutput{
-					Status:   "ok",
-					Rendered: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s", typeName, module),
-				},
-			}, nil
+			return &sdk.TypedStepResult[*platformv1.PlatformTemplateStepOutput]{Output: typedTemplateIntentOutput(name, typeName, req.Config, req.Input)}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -551,17 +560,7 @@ func typedK8sStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, e
 		&platformv1.K8SStepConfig{},
 		&platformv1.K8SStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.K8SStepConfig, *platformv1.K8SStepInput]) (*sdk.TypedStepResult[*platformv1.K8SStepOutput], error) {
-			module, resource := "", ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-				resource = req.Config.GetResource()
-			}
-			return &sdk.TypedStepResult[*platformv1.K8SStepOutput]{
-				Output: &platformv1.K8SStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s resource=%s", typeName, module, resource),
-				},
-			}, nil
+			return &sdk.TypedStepResult[*platformv1.K8SStepOutput]{Output: typedK8sIntentOutput(name, typeName, req.Config)}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -572,17 +571,8 @@ func typedECSStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, e
 		&platformv1.ECSStepConfig{},
 		&platformv1.ECSStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.ECSStepConfig, *platformv1.ECSStepInput]) (*sdk.TypedStepResult[*platformv1.ECSStepOutput], error) {
-			module, service := "", ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-				service = req.Config.GetService()
-			}
-			return &sdk.TypedStepResult[*platformv1.ECSStepOutput]{
-				Output: &platformv1.ECSStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s service=%s", typeName, module, service),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "service": req.Config.GetService()})
+			return &sdk.TypedStepResult[*platformv1.ECSStepOutput]{Output: &platformv1.ECSStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), TaskArn: stringValue(out["resource"])}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -593,17 +583,8 @@ func typedIaCStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, e
 		&platformv1.IaCStepConfig{},
 		&platformv1.IaCStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.IaCStepConfig, *platformv1.IaCStepInput]) (*sdk.TypedStepResult[*platformv1.IaCStepOutput], error) {
-			module, resource := "", ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-				resource = req.Config.GetResource()
-			}
-			return &sdk.TypedStepResult[*platformv1.IaCStepOutput]{
-				Output: &platformv1.IaCStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s resource=%s", typeName, module, resource),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": req.Config.GetResource()})
+			return &sdk.TypedStepResult[*platformv1.IaCStepOutput]{Output: &platformv1.IaCStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), Outputs: map[string]string{"external_effect": "none"}}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -614,16 +595,8 @@ func typedDNSStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, e
 		&platformv1.DNSStepConfig{},
 		&platformv1.DNSStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.DNSStepConfig, *platformv1.DNSStepInput]) (*sdk.TypedStepResult[*platformv1.DNSStepOutput], error) {
-			module := ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-			}
-			return &sdk.TypedStepResult[*platformv1.DNSStepOutput]{
-				Output: &platformv1.DNSStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s", typeName, module),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": req.Config.GetName()})
+			return &sdk.TypedStepResult[*platformv1.DNSStepOutput]{Output: &platformv1.DNSStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), RecordId: stringValue(out["resource"])}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -634,17 +607,8 @@ func typedNetworkStep(typeName, name string, config *anypb.Any) (sdk.StepInstanc
 		&platformv1.NetworkStepConfig{},
 		&platformv1.NetworkStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.NetworkStepConfig, *platformv1.NetworkStepInput]) (*sdk.TypedStepResult[*platformv1.NetworkStepOutput], error) {
-			module, resource := "", ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-				resource = req.Config.GetResource()
-			}
-			return &sdk.TypedStepResult[*platformv1.NetworkStepOutput]{
-				Output: &platformv1.NetworkStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s resource=%s", typeName, module, resource),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": req.Config.GetResource()})
+			return &sdk.TypedStepResult[*platformv1.NetworkStepOutput]{Output: &platformv1.NetworkStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), ResourceId: stringValue(out["resource"])}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -655,16 +619,8 @@ func typedAPIGWStep(typeName, name string, config *anypb.Any) (sdk.StepInstance,
 		&platformv1.APIGWStepConfig{},
 		&platformv1.APIGWStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.APIGWStepConfig, *platformv1.APIGWStepInput]) (*sdk.TypedStepResult[*platformv1.APIGWStepOutput], error) {
-			module := ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-			}
-			return &sdk.TypedStepResult[*platformv1.APIGWStepOutput]{
-				Output: &platformv1.APIGWStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s", typeName, module),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": req.Config.GetApiId()})
+			return &sdk.TypedStepResult[*platformv1.APIGWStepOutput]{Output: &platformv1.APIGWStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), Endpoint: stringValue(out["resource"])}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -675,17 +631,8 @@ func typedScalingStep(typeName, name string, config *anypb.Any) (sdk.StepInstanc
 		&platformv1.ScalingStepConfig{},
 		&platformv1.ScalingStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.ScalingStepConfig, *platformv1.ScalingStepInput]) (*sdk.TypedStepResult[*platformv1.ScalingStepOutput], error) {
-			module, resource := "", ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-				resource = req.Config.GetResource()
-			}
-			return &sdk.TypedStepResult[*platformv1.ScalingStepOutput]{
-				Output: &platformv1.ScalingStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s resource=%s", typeName, module, resource),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": req.Config.GetResource()})
+			return &sdk.TypedStepResult[*platformv1.ScalingStepOutput]{Output: &platformv1.ScalingStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), CurrentCapacity: req.Input.GetDesiredCapacity()}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -696,17 +643,8 @@ func typedAppStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, e
 		&platformv1.AppStepConfig{},
 		&platformv1.AppStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.AppStepConfig, *platformv1.AppStepInput]) (*sdk.TypedStepResult[*platformv1.AppStepOutput], error) {
-			module, app := "", ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-				app = req.Config.GetApp()
-			}
-			return &sdk.TypedStepResult[*platformv1.AppStepOutput]{
-				Output: &platformv1.AppStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s app=%s", typeName, module, app),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "app": req.Config.GetApp()})
+			return &sdk.TypedStepResult[*platformv1.AppStepOutput]{Output: &platformv1.AppStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), DeploymentId: stringValue(out["resource"])}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -717,18 +655,27 @@ func typedRegionStep(typeName, name string, config *anypb.Any) (sdk.StepInstance
 		&platformv1.RegionStepConfig{},
 		&platformv1.RegionStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.RegionStepConfig, *platformv1.RegionStepInput]) (*sdk.TypedStepResult[*platformv1.RegionStepOutput], error) {
-			module := ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
+			region := typedRegionTarget(req.Config.GetRegions(), req.Input.GetRegion())
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": region})
+			statuses := map[string]string{}
+			if region != "" {
+				statuses[region] = stringValue(out["status"])
 			}
-			return &sdk.TypedStepResult[*platformv1.RegionStepOutput]{
-				Output: &platformv1.RegionStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s", typeName, module),
-				},
-			}, nil
+			return &sdk.TypedStepResult[*platformv1.RegionStepOutput]{Output: &platformv1.RegionStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), RegionStatuses: statuses}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
+}
+
+func typedRegionTarget(configRegions []string, inputRegion string) string {
+	if region := strings.TrimSpace(inputRegion); region != "" {
+		return region
+	}
+	for _, region := range configRegions {
+		if region = strings.TrimSpace(region); region != "" {
+			return region
+		}
+	}
+	return ""
 }
 
 func typedArgoStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, error) {
@@ -737,16 +684,8 @@ func typedArgoStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, 
 		&platformv1.ArgoStepConfig{},
 		&platformv1.ArgoStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.ArgoStepConfig, *platformv1.ArgoStepInput]) (*sdk.TypedStepResult[*platformv1.ArgoStepOutput], error) {
-			module := ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-			}
-			return &sdk.TypedStepResult[*platformv1.ArgoStepOutput]{
-				Output: &platformv1.ArgoStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s", typeName, module),
-				},
-			}, nil
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "workflow_template": req.Config.GetWorkflowTemplate()})
+			return &sdk.TypedStepResult[*platformv1.ArgoStepOutput]{Output: &platformv1.ArgoStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), WorkflowName: stringValue(out["resource"]), Logs: []string{"external_effect=none"}}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }
@@ -757,16 +696,7 @@ func typedDOStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, er
 		&platformv1.DOStepConfig{},
 		&platformv1.DOStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.DOStepConfig, *platformv1.DOStepInput]) (*sdk.TypedStepResult[*platformv1.DOStepOutput], error) {
-			module := ""
-			if req.Config != nil {
-				module = req.Config.GetModule()
-			}
-			return &sdk.TypedStepResult[*platformv1.DOStepOutput]{
-				Output: &platformv1.DOStepOutput{
-					Status:  "ok",
-					Message: fmt.Sprintf("TODO: %s not yet implemented in external plugin; module=%s", typeName, module),
-				},
-			}, nil
+			return &sdk.TypedStepResult[*platformv1.DOStepOutput]{Output: typedDOIntentOutput(name, typeName, req.Config)}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
 }

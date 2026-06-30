@@ -28,7 +28,7 @@ func (p *platformPlugin) Manifest() sdk.PluginManifest {
 		Name:        "workflow-plugin-platform",
 		Version:     Version,
 		Author:      "GoCodeAlone",
-		Description: "Platform infrastructure modules: Kubernetes, ECS, DNS, networking, API gateway, autoscaling, multi-region, DigitalOcean, iac.state, app.container",
+		Description: "Provider-neutral platform intent modules: Kubernetes, ECS, DNS, networking, API gateway, autoscaling, multi-region, DigitalOcean aliases, app.container",
 	}
 }
 
@@ -52,7 +52,6 @@ func (p *platformPlugin) ModuleTypes() []string {
 		"platform.do_app",
 		"platform.do_database",
 		"app.container",
-		"iac.state",
 		"argo.workflows",
 	}
 }
@@ -94,8 +93,6 @@ func (p *platformPlugin) CreateModule(typeName, name string, config map[string]a
 		return newGenericModule(name, typeName, config), nil
 	case "app.container":
 		return newGenericModule(name, typeName, config), nil
-	case "iac.state":
-		return newIaCStateModule(name, config), nil
 	case "argo.workflows":
 		return newGenericModule(name, typeName, config), nil
 	default:
