@@ -2,7 +2,7 @@
 
 `workflow-plugin-platform` is a Workflow external plugin for **provider-neutral platform intent**. It runs as a gRPC plugin process and gives Workflow a typed way to describe, validate, render, and dry-run platform infrastructure intent without directly mutating cloud resources.
 
-The plugin is useful when you want workflows to model platform topology — Kubernetes/ECS targets, DNS intent, app/container deployment intent, networking/API gateway/autoscaling intent, multi-region promotion intent, Argo Workflow intent, DigitalOcean-shaped compatibility intent, and run-local IaC orchestration state — while delegating real provider reconciliation to dedicated provider plugins.
+The plugin is useful when you want workflows to model platform topology — Kubernetes/ECS targets, DNS intent, app/container deployment intent, networking/API gateway/autoscaling intent, multi-region promotion intent, Argo Workflow intent, and DigitalOcean-shaped compatibility intent — while delegating real provider reconciliation and stateful IaC operations to dedicated provider/IaC plugins.
 
 ## What this plugin does
 
@@ -11,11 +11,7 @@ The plugin is useful when you want workflows to model platform topology — Kube
 - Provides module service calls:
   - `describe` — returns module metadata and recursively redacted config.
   - `validate` — returns issues/warnings for platform intent configuration.
-- Provides `iac.state` as a run-local in-memory orchestration state module:
-  - `get_state`
-  - `set_state`
-  - `delete_state`
-  - `list_state`
+
 - Provides functional step behavior:
   - `step.platform_template` renders `{{var}}` templates.
   - Plan/status/apply/destroy/deploy-shaped steps return deterministic intent output.
@@ -23,7 +19,7 @@ The plugin is useful when you want workflows to model platform topology — Kube
 
 ## What this plugin intentionally does not do
 
-This plugin does **not** call cloud APIs, create infrastructure, destroy infrastructure, run OpenTofu, manage persistent IaC state backends, or replace provider-specific plugins.
+This plugin does **not** call cloud APIs, create infrastructure, destroy infrastructure, run OpenTofu, manage IaC state, or replace provider-specific plugins.
 
 Use provider plugins for real mutation and reconciliation:
 
@@ -72,7 +68,6 @@ The embedded `plugin.json` is the canonical runtime manifest, and release builds
 - `platform.do_app` compatibility alias
 - `platform.do_database` compatibility alias
 - `app.container`
-- `iac.state`
 - `argo.workflows`
 
 ### Steps
@@ -119,9 +114,10 @@ renders:
 
 `describe` returns redacted config. Keys containing `token`, `secret`, `password`, `credential`, `api_key`, `apikey`, `authorization`, `bearer`, `client_secret`, `refresh_token`, or `private_key` are recursively replaced with `<redacted>`.
 
-### Use run-local state
+### IaC state boundary
 
-`iac.state` can store ephemeral values during one plugin process lifetime. It is useful for workflow-run orchestration, not for persistent IaC state. Use provider plugins for persistent backends such as S3 or Spaces.
+This plugin does not provide an IaC state service. Use `workflow-plugin-tofu` or provider plugins for stateful OpenTofu/provider workflows. If platform-level orchestration state is needed later, it should be added as a separate strict protobuf service rather than a legacy generic service.
+
 
 ## Install and verify
 

@@ -4,7 +4,7 @@
 
 **Goal:** Make `workflow-plugin-platform` a functional provider-neutral gRPC platform intent plugin.
 
-**Architecture:** Keep the Workflow external plugin gRPC server. Add real module service behavior, run-local IaC state, deterministic dry-run step outputs, manifest embedding, latest Workflow dependency/min-engine alignment, tests, release hardening, and README docs. Provider execution remains out of scope.
+**Architecture:** Keep the Workflow external plugin gRPC server. Add real module service behavior, deterministic dry-run step outputs, manifest embedding, latest Workflow dependency/min-engine alignment, tests, release hardening, and README docs. Provider execution and IaC state services remain out of scope.
 
 **Tech Stack:** Go 1.26, Workflow external plugin SDK, protobuf strict contracts, GitHub Actions, GoReleaser, wfctl v0.83.3.
 
@@ -30,7 +30,7 @@
 |------|-------|-------|--------|
 | 1 | Make platform plugin functional as safe intent layer | Task 1, Task 2, Task 3, Task 4, Task 5, Task 6 | feat/platform-intent |
 
-**Status:** Locked 2026-06-30T00:00:00Z
+**Status:** Locked 2026-06-30T00:00:00Z (amended; see decisions/0002-drop-iac-state-surface.md)
 
 ## Declared Integration Matrix
 
@@ -39,7 +39,7 @@
 | Workflow SDK `v0.83.3` | runtime-integrated | compile/tests + real plugin binary verification. |
 | `plugin.json` manifest | runtime-integrated | embedded manifest test + `wfctl plugin verify-capabilities`. |
 | `plugin.contracts.json` | runtime-integrated | `wfctl plugin validate-contract --for-publish`. |
-| GoReleaser archives/download URLs | runtime-integrated | snapshot artifact basename check vs `plugin.json.downloads`. |
+| GoReleaser archives/download URLs | runtime-integrated | release workflow runs `scripts/verify-release-artifacts.sh` against generated `dist/artifacts.json`; local test verifies config and workflow wiring. |
 | Registry dispatch | deferred post-merge | verify after release; fix target repo if missing. |
 | Website docs | deferred post-merge | verify after registry sync; fix website repo if missing. |
 
@@ -73,10 +73,10 @@
 - Test: `internal/module_test.go`
 
 **Steps:**
-1. Write tests for `genericModule.InvokeMethod("describe")`, `genericModule.InvokeMethod("validate")`, recursive secret redaction (nested maps/slices; `token`, `secret`, `password`, `credential`, `api_key`, `apikey`, `authorization`, `bearer`, `client_secret`, `refresh_token`, `private_key`), unknown method error, and `iac.state` set/get/list/delete/concurrency.
-2. Run: `GOPRIVATE=github.com/GoCodeAlone/* go test ./internal -run 'TestGenericModule|TestIaCState' -count=1`.
+1. Write tests for `genericModule.InvokeMethod("describe")`, `genericModule.InvokeMethod("validate")`, recursive secret redaction (nested maps/slices; `token`, `secret`, `password`, `credential`, `api_key`, `apikey`, `authorization`, `bearer`, `client_secret`, `refresh_token`, `private_key`), and unknown method errors.
+2. Run: `GOPRIVATE=github.com/GoCodeAlone/* go test ./internal -run 'TestGenericModule' -count=1`.
    Expected: FAIL because modules do not implement `InvokeMethod`.
-3. Implement `sdk.ServiceInvoker` behavior, recursive redaction helpers, validation helpers, mutex-protected `iacStateModule` state methods.
+3. Implement `sdk.ServiceInvoker` behavior, recursive redaction helpers, and validation helpers. Do not advertise or implement `iac.state` in this release.
 4. Run command from step 2. Expected: PASS.
 5. Commit: `Add platform module service behavior`.
 
@@ -143,13 +143,24 @@
    Expected: exit 0.
 4. Runtime launch validation: `GOPRIVATE=github.com/GoCodeAlone/* go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin verify-capabilities --binary bin/workflow-plugin-platform .`.
    Expected: exit 0; capabilities match `plugin.json` and contracts.
-5. Installed-layout proof: create temp plugin dir containing `workflow-plugin-platform/workflow-plugin-platform` and sibling `plugin.json`; run `wfctl plugin test` or `wfctl plugin conformance` with `WFCTL_PLUGIN_DIR=<tempdir>` if the command supports plugin-dir. Expected: plugin loads from discovery layout; if wfctl lacks a non-interactive layout test, record command help evidence and keep direct binary proof as strongest available.
-6. Snapshot release artifact proof: run `goreleaser release --snapshot --clean --skip publish` if available; inspect `dist/artifacts.json`; assert every `plugin.json.downloads[].url` basename exists. Expected: all present.
+5. Installed-layout proof: create temp plugin dir containing `workflow-plugin-platform/workflow-plugin-platform` and sibling `plugin.json`; run `wfctl plugin test <temp-plugin-dir>`. Expected: plugin loads from discovery layout. Do not use `wfctl plugin conformance` as a generic gate: in Workflow `v0.83.3` it only supports `--mode typed-iac` and requires the real IaC-provider service `workflow.plugin.external.iac.IaCProviderRequired`, which this platform intent plugin must not advertise.
+6. Snapshot release artifact proof: run `goreleaser release --snapshot --clean --skip publish` if available; then run `scripts/verify-release-artifacts.sh plugin.json dist/artifacts.json`. If GoReleaser is unavailable locally, rely on the release workflow's post-GoReleaser verifier and do not claim local snapshot proof. Expected: all plugin download basenames are present in generated artifacts and archives contain `plugin.json` when archive files are available.
 7. Before PR: inspect PR body for secret patterns (`ghp_`, `github_pat_`, bearer/cookie/token literals). Expected: none.
 8. After PR green/merge: tag release (`v0.1.1` or next semver determined from existing tags), watch Release workflow to green, verify GitHub release assets.
 9. Verify registry: check `GoCodeAlone/workflow-registry` for `platform` / `workflow-plugin-platform` entry after dispatch. If missing, open/fix PR there and follow to green/merge.
 10. Verify website docs: check `GoCodeAlone/gocodealone-website` docs list/show this plugin after registry sync. If missing, open/fix PR there and follow to green/merge.
 11. Rollback: revert branch PR if unmerged; if released, draft/delete bad release, retag prior commit if needed, trigger registry sync to prior tag, revert registry/website docs PRs.
+
+## Amendment Notes
+
+- 2026-06-30: ADR 0002 amends Task 2 and the design to drop `iac.state` from this release. The remaining one-PR scope is unchanged: provider-neutral module describe/validate behavior, deterministic dry-run steps, strict contracts, release hardening, README, verification, release, registry, and docs follow-through.
+
+### Backport 2026-06-30: typed-IaC conformance is not generic
+
+Cause: Task 6 allowed `wfctl plugin conformance` as layout proof.
+Change: `wfctl plugin test` is the platform-plugin lifecycle/layout gate. `wfctl plugin conformance --mode typed-iac` is reserved for real IaC providers advertising `workflow.plugin.external.iac.IaCProviderRequired`.
+Scope: no manifest change.
+Evidence: `wfctl plugin conformance --help` → only `typed-iac`; failed run: `iac: plugin uses legacy InvokeService dispatch removed in workflow v1.0.0`.
 
 ## Plan Review Resolution
 

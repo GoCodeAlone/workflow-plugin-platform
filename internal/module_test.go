@@ -1,10 +1,6 @@
 package internal
 
-import (
-	"reflect"
-	"sync"
-	"testing"
-)
+import "testing"
 
 func TestGenericModuleDescribeRedactsSecretsRecursively(t *testing.T) {
 	module := newGenericModule("prod", "platform.do_app", map[string]any{
@@ -76,6 +72,19 @@ func TestGenericModuleValidateRejectsFractionalAutoscalingCapacity(t *testing.T)
 	}
 }
 
+func TestGenericModuleValidateRejectsNonStringRegions(t *testing.T) {
+	module := newGenericModule("router", "platform.region_router", map[string]any{"regions": []any{"sfo3", 123}})
+
+	result, err := module.InvokeMethod("validate", nil)
+	if err != nil {
+		t.Fatalf("InvokeMethod validate returned error: %v", err)
+	}
+	issues := result["issues"].([]string)
+	if !containsStringValue(issues, "regions[1] must be a string") {
+		t.Fatalf("issues = %#v", issues)
+	}
+}
+
 func TestGenericModuleValidateRejectsInvalidAutoscalingRange(t *testing.T) {
 	module := newGenericModule("scale", "platform.autoscaling", map[string]any{"min_capacity": 5, "max_capacity": 2})
 
@@ -119,106 +128,6 @@ func TestGenericModuleUnknownMethodReturnsError(t *testing.T) {
 	module := newGenericModule("prod", "platform.context", nil)
 	if _, err := module.InvokeMethod("mutate", nil); err == nil {
 		t.Fatal("InvokeMethod unknown method returned nil error")
-	}
-}
-
-func TestIaCStateDeepCopiesTypedNestedState(t *testing.T) {
-	module := newIaCStateModule("state", nil)
-	typedNested := map[string]string{"image": "nginx"}
-	if _, err := module.InvokeMethod("set_state", map[string]any{"key": "app", "value": map[string]any{"typed": typedNested}}); err != nil {
-		t.Fatalf("set_state returned error: %v", err)
-	}
-	typedNested["image"] = "mutated"
-	got, err := module.InvokeMethod("get_state", map[string]any{"key": "app"})
-	if err != nil {
-		t.Fatalf("get_state returned error: %v", err)
-	}
-	storedTyped := got["value"].(map[string]any)["typed"].(map[string]any)
-	if storedTyped["image"] != "nginx" {
-		t.Fatalf("typed nested state was mutated: %#v", storedTyped)
-	}
-}
-
-func TestIaCStateDeepCopiesNestedState(t *testing.T) {
-	module := newIaCStateModule("state", nil)
-	original := map[string]any{"nested": map[string]any{"image": "nginx"}}
-	if _, err := module.InvokeMethod("set_state", map[string]any{"key": "app", "value": original}); err != nil {
-		t.Fatalf("set_state returned error: %v", err)
-	}
-	original["nested"].(map[string]any)["image"] = "mutated"
-
-	got, err := module.InvokeMethod("get_state", map[string]any{"key": "app"})
-	if err != nil {
-		t.Fatalf("get_state returned error: %v", err)
-	}
-	value := got["value"].(map[string]any)
-	if value["nested"].(map[string]any)["image"] != "nginx" {
-		t.Fatalf("stored nested state was mutated: %#v", value)
-	}
-	value["nested"].(map[string]any)["image"] = "returned-mutation"
-	got, err = module.InvokeMethod("get_state", map[string]any{"key": "app"})
-	if err != nil {
-		t.Fatalf("get_state second read returned error: %v", err)
-	}
-	value = got["value"].(map[string]any)
-	if value["nested"].(map[string]any)["image"] != "nginx" {
-		t.Fatalf("returned nested state mutated store: %#v", value)
-	}
-}
-
-func TestIaCStateInvokeMethodStoresListsAndDeletesState(t *testing.T) {
-	module := newIaCStateModule("state", nil)
-
-	if _, err := module.InvokeMethod("set_state", map[string]any{"key": "app", "value": map[string]any{"image": "nginx"}}); err != nil {
-		t.Fatalf("set_state returned error: %v", err)
-	}
-	got, err := module.InvokeMethod("get_state", map[string]any{"key": "app"})
-	if err != nil {
-		t.Fatalf("get_state returned error: %v", err)
-	}
-	if !reflect.DeepEqual(got["value"], map[string]any{"image": "nginx"}) {
-		t.Fatalf("get_state value = %#v", got["value"])
-	}
-	listed, err := module.InvokeMethod("list_state", nil)
-	if err != nil {
-		t.Fatalf("list_state returned error: %v", err)
-	}
-	if !reflect.DeepEqual(listed["keys"], []string{"app"}) {
-		t.Fatalf("keys = %#v, want [app]", listed["keys"])
-	}
-	if _, err := module.InvokeMethod("delete_state", map[string]any{"key": "app"}); err != nil {
-		t.Fatalf("delete_state returned error: %v", err)
-	}
-	got, err = module.InvokeMethod("get_state", map[string]any{"key": "app"})
-	if err != nil {
-		t.Fatalf("get_state after delete returned error: %v", err)
-	}
-	if got["found"] != false {
-		t.Fatalf("found after delete = %#v, want false", got["found"])
-	}
-}
-
-func TestIaCStateConcurrentSetState(t *testing.T) {
-	module := newIaCStateModule("state", nil)
-	var wg sync.WaitGroup
-	for _, key := range []string{"a", "b", "c"} {
-		wg.Add(1)
-		go func(key string) {
-			defer wg.Done()
-			_, err := module.InvokeMethod("set_state", map[string]any{"key": key, "value": map[string]any{"key": key}})
-			if err != nil {
-				t.Errorf("set_state(%s): %v", key, err)
-			}
-		}(key)
-	}
-	wg.Wait()
-
-	listed, err := module.InvokeMethod("list_state", nil)
-	if err != nil {
-		t.Fatalf("list_state returned error: %v", err)
-	}
-	if !reflect.DeepEqual(listed["keys"], []string{"a", "b", "c"}) {
-		t.Fatalf("keys = %#v, want [a b c]", listed["keys"])
 	}
 }
 

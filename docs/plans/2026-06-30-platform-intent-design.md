@@ -32,7 +32,7 @@ Compatibility constraint: existing manifests already advertise provider/mutation
 |---|---|---|---|---|
 | Platform modules | `platform.kubernetes`, `platform.ecs`, `platform.provider`, `platform.resource`, `platform.context`, `platform.region*`, `app.container`, `argo.workflows` | runtime-integrated intent modules | none | provider/compute plugins later |
 | Provider-shaped modules | `platform.doks`, `platform.do_networking`, `platform.do_dns`, `platform.do_app`, `platform.do_database` | runtime-integrated compatibility aliases | none | `workflow-plugin-digitalocean` |
-| State module | `iac.state` | runtime-integrated run-local orchestration state | in-memory only | provider plugins for persistent state |
+
 | Plan/status steps | `step.*_plan`, `step.*_status`, `step.platform_template` | runtime-integrated | none | platform plugin |
 | Mutation-shaped steps | `step.*_apply`, `step.*_destroy`, `step.do_*`, `step.app_deploy`, `step.region_*` | runtime-integrated compatibility aliases | none; output contains `external_effect: none` | AWS/DO/GCP/Azure/Tofu/DNS plugins |
 | Triggers | none | config-only | none | n/a |
@@ -44,7 +44,7 @@ Future provider delegation requires a separate design/ADR before any real mutati
 `workflow-plugin-platform` becomes a safe platform-intent plugin:
 - gRPC plugin process exposing module/step capabilities + strict contracts.
 - Module service calls: `describe`, `validate` for all platform modules.
-- Run-local `iac.state` service calls: `get_state`, `set_state`, `delete_state`, `list_state`.
+
 - Functional steps: render platform templates; return deterministic dry-run plans/statuses for platform operations.
 - README documents current utility, compatibility aliases, and boundaries.
 
@@ -53,7 +53,7 @@ Future provider delegation requires a separate design/ADR before any real mutati
 | component | behavior |
 |---|---|
 | `cmd/workflow-plugin-platform/main.go` | embed `plugin.json`; serve with `sdk.WithManifestProvider` + build version. |
-| `internal/module.go` | implement `sdk.ServiceInvoker`; generic modules validate/describe recursively-redacted config; `iac.state` thread-safe map service. |
+| `internal/module.go` | implement `sdk.ServiceInvoker`; generic modules validate/describe recursively-redacted config; no IaC state service in this release. |
 | `internal/step.go` | shared step engine; template renderer substitutes `{{key}}`; missing vars render as empty string and are reported. |
 | `internal/contracts.go` | typed factories call shared helpers; no TODO/not-implemented success outputs. |
 | `.goreleaser.yml` / `plugin.json` | release archive names match download URLs; runtime verification missing binary is fatal. |
@@ -77,7 +77,7 @@ Branch changes affect release/build metadata and registry publishing path. No cl
 | boundary | proof |
 |---|---|
 | plugin binary ↔ Workflow plugin host contract | Build binary and run `wfctl plugin verify-capabilities --binary bin/workflow-plugin-platform .`. |
-| installed layout ↔ loader discovery | Install to temp `$WFCTL_PLUGIN_DIR/workflow-plugin-platform/{workflow-plugin-platform,plugin.json}` and run `wfctl plugin test` or `wfctl plugin conformance` when command supports layout. |
+| installed layout ↔ loader discovery | Install to temp layout and run `wfctl plugin test`; `wfctl plugin conformance` is typed-IaC-only in `v0.83.3` and is not a generic platform-plugin gate. |
 | strict contracts ↔ runtime typed steps | Unit tests create typed steps and assert non-TODO typed outputs. |
 | release assets ↔ registry downloads | Snapshot/release artifact check maps each `plugin.json.downloads[].url` basename to `dist/artifacts.json`. |
 | registry/docs | After release, verify `workflow-registry` has `platform`/`workflow-plugin-platform` entry and `gocodealone-website` docs list the plugin; update docs PR if missing. |
@@ -89,8 +89,7 @@ Branch changes affect release/build metadata and registry publishing path. No cl
 | Unknown module/step type | return existing error. |
 | Unknown service method | return error. |
 | Missing template var | render empty string; output `missing_vars`. |
-| Plugin restart | `iac.state` in-memory data is lost; README documents run-local lifecycle. |
-| Concurrent state access | mutex protects map. |
+| IaC/platform state requested | Out of scope for this release; README points users to provider/IaC plugins or a future strict protobuf state service design. |
 | Release asset mismatch | validation fails before publish/claim. |
 | Registry/docs missing after release | open/fix follow-up PR in target repo; do not claim full completion until green/merged or explicitly blocked by permissions. |
 
@@ -112,11 +111,22 @@ Runtime-affecting changes: Workflow dependency pin, `minEngineVersion`, plugin e
 - Release archive names match `plugin.json.downloads` basenames; missing runtime binary is fatal.
 - No TODO/not implemented success outputs remain in plugin execution paths.
 - Generic modules expose recursively-redacted `describe` and validation service behavior.
-- `iac.state` exposes thread-safe run-local state service behavior.
+
 - Legacy and typed step execution return deterministic outputs with `external_effect: none` for dry-run/compatibility-alias operations.
 - README explains purpose, non-duplication, compatibility aliases, gRPC architecture, safety limits, examples.
 - Tests, strict contract validation, direct binary verification, and installed-layout verification pass.
 - After merge/release, registry and website docs are verified or fixed via green merged PRs.
+
+## Amendment Notes
+
+- 2026-06-30: ADR 0002 removes `iac.state` from the advertised surface. Review evidence showed it overlaps provider/IaC plugins and fails strict conformance as a legacy generic service. Platform remains provider-neutral intent/template/dry-run only; future state behavior requires a separate strict protobuf service design.
+
+### Backport 2026-06-30: typed-IaC conformance is not generic
+
+Cause: Task 6 treated `wfctl plugin conformance` as possible generic layout validation.
+Change: Use `wfctl plugin test` for platform installed-layout proof. `wfctl plugin conformance --mode typed-iac` requires `workflow.plugin.external.iac.IaCProviderRequired`; platform must not advertise that service.
+Scope: no manifest change.
+Evidence: `wfctl plugin conformance --help` → only `typed-iac`; source gate `AssertIaCPluginAdvertisesRequiredService` requires `CONTRACT_KIND_SERVICE` IaC provider.
 
 ## Adversarial Review Resolution
 

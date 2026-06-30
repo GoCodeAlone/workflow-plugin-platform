@@ -45,6 +45,9 @@ jobs:
                   GOPRIVATE: github.com/GoCodeAlone/*
                   GONOSUMCHECK: github.com/GoCodeAlone/*
 
+            - name: Verify generated release artifacts
+              run: scripts/verify-release-artifacts.sh plugin.json dist/artifacts.json
+
             # workflow#765: runtime truth-check via plugin verify-capabilities.
             - name: Verify capabilities (runtime truth-check)
               run: |

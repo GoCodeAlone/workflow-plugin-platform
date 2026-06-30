@@ -40,6 +40,17 @@ jobs:
               env:
                   GOPRIVATE: github.com/GoCodeAlone/*
 
+            - name: Test installed plugin layout
+              run: |
+                  layout="${RUNNER_TEMP}/workflow-plugin-platform-layout/workflow-plugin-platform"
+                  mkdir -p "$layout"
+                  cp bin/workflow-plugin-platform "$layout/workflow-plugin-platform"
+                  cp plugin.json "$layout/plugin.json"
+                  go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin test "$layout"
+              env:
+                  GOPRIVATE: github.com/GoCodeAlone/*
+                  GONOSUMDB: github.com/GoCodeAlone/*
+
     wfctl-strict-contracts:
         name: Strict Contract Validation
         runs-on: ubuntu-latest

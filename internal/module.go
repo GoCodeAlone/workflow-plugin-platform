@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
-	"sync"
 )
 
 const redactedValue = "<redacted>"
@@ -53,98 +51,6 @@ func (m *genericModule) InvokeMethod(method string, _ map[string]any) (map[strin
 	}
 }
 
-// iacStateModule provides a run-local in-memory IaC orchestration state store.
-type iacStateModule struct {
-	name   string
-	config map[string]any
-	mu     sync.RWMutex
-	state  map[string]map[string]any
-}
-
-func newIaCStateModule(name string, config map[string]any) *iacStateModule {
-	return &iacStateModule{name: name, config: config, state: make(map[string]map[string]any)}
-}
-
-func (m *iacStateModule) Init() error { return nil }
-
-func (m *iacStateModule) Start(_ context.Context) error { return nil }
-
-func (m *iacStateModule) Stop(_ context.Context) error { return nil }
-
-func (m *iacStateModule) InvokeMethod(method string, args map[string]any) (map[string]any, error) {
-	switch method {
-	case "describe":
-		return map[string]any{
-			"name":            m.name,
-			"module_type":     "iac.state",
-			"mode":            "run-local in-memory state",
-			"external_effect": "none",
-			"config":          redactValue(m.config),
-		}, nil
-	case "validate":
-		issues, warnings := validateIntentModule(m.name, "iac.state", m.config)
-		warnings = append(warnings, "iac.state is run-local and in-memory; use provider plugins for persistent state backends")
-		return map[string]any{"valid": len(issues) == 0, "issues": issues, "warnings": warnings, "external_effect": "none"}, nil
-	case "get_state":
-		key, err := requiredStringArg(args, "key")
-		if err != nil {
-			return nil, err
-		}
-		value, found := m.GetState(key)
-		return map[string]any{"key": key, "found": found, "value": value}, nil
-	case "set_state":
-		key, err := requiredStringArg(args, "key")
-		if err != nil {
-			return nil, err
-		}
-		value, ok := args["value"].(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("set_state requires value object")
-		}
-		m.SetState(key, value)
-		return map[string]any{"key": key, "stored": true}, nil
-	case "delete_state":
-		key, err := requiredStringArg(args, "key")
-		if err != nil {
-			return nil, err
-		}
-		m.mu.Lock()
-		_, found := m.state[key]
-		delete(m.state, key)
-		m.mu.Unlock()
-		return map[string]any{"key": key, "deleted": found}, nil
-	case "list_state":
-		m.mu.RLock()
-		keys := make([]string, 0, len(m.state))
-		for key := range m.state {
-			keys = append(keys, key)
-		}
-		m.mu.RUnlock()
-		sort.Strings(keys)
-		return map[string]any{"keys": keys}, nil
-	default:
-		return nil, fmt.Errorf("iac.state module: unknown method %q", method)
-	}
-}
-
-// GetState returns the current state for a resource key.
-func (m *iacStateModule) GetState(key string) (map[string]any, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	v, ok := m.state[key]
-	if !ok {
-		return nil, false
-	}
-	return cloneMap(v), true
-}
-
-// SetState stores the state for a resource key.
-func (m *iacStateModule) SetState(key string, value map[string]any) {
-	m.mu.Lock()
-	m.state[key] = cloneMap(value)
-	m.mu.Unlock()
-}
-
 func validateIntentModule(name, moduleType string, config map[string]any) ([]string, []string) {
 	issues := []string{}
 	warnings := []string{}
@@ -168,7 +74,9 @@ func validateIntentModule(name, moduleType string, config map[string]any) ([]str
 			issues = append(issues, "min_capacity must be less than or equal to max_capacity")
 		}
 	case "platform.region_router":
-		if len(stringSliceValue(config["regions"])) == 0 {
+		regions, regionIssues := regionValues(config["regions"])
+		issues = append(issues, regionIssues...)
+		if len(regionIssues) == 0 && len(regions) == 0 {
 			issues = append(issues, "regions must contain at least one region")
 		}
 	}
@@ -201,14 +109,6 @@ func providerNameFor(typeName string) string {
 		return "DigitalOcean"
 	}
 	return "provider"
-}
-
-func requiredStringArg(args map[string]any, key string) (string, error) {
-	value, _ := args[key].(string)
-	if strings.TrimSpace(value) == "" {
-		return "", fmt.Errorf("%s is required", key)
-	}
-	return value, nil
 }
 
 func redactValue(value any) any {
@@ -271,20 +171,32 @@ func capacityValue(value any, field string) (int, bool, string) {
 	}
 }
 
-func stringSliceValue(value any) []string {
+func regionValues(value any) ([]string, []string) {
 	switch v := value.(type) {
 	case []string:
-		return v
-	case []any:
 		out := make([]string, 0, len(v))
 		for _, item := range v {
-			if s := strings.TrimSpace(stringValue(item)); s != "" {
+			if s := strings.TrimSpace(item); s != "" {
 				out = append(out, s)
 			}
 		}
-		return out
+		return out, nil
+	case []any:
+		out := make([]string, 0, len(v))
+		issues := []string{}
+		for i, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				issues = append(issues, fmt.Sprintf("regions[%d] must be a string", i))
+				continue
+			}
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out, issues
 	default:
-		return nil
+		return nil, nil
 	}
 }
 

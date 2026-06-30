@@ -75,6 +75,39 @@ func TestGenericStepReturnsStatusOutput(t *testing.T) {
 	assertNoTodoOutput(t, result.Output)
 }
 
+func TestGenericStepReturnsRepresentativePlanApplyDestroyOutputs(t *testing.T) {
+	cases := []struct {
+		name      string
+		stepType  string
+		operation string
+		status    string
+	}{
+		{name: "plan", stepType: "step.k8s_plan", operation: "plan", status: "planned"},
+		{name: "apply", stepType: "step.k8s_apply", operation: "apply", status: "planned"},
+		{name: "destroy", stepType: "step.k8s_destroy", operation: "destroy", status: "planned"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := newGenericStep(tc.name, tc.stepType, map[string]any{"module": "cluster", "resource": "deployment/api"})
+			result, err := step.Execute(context.Background(), nil, nil, nil, nil, nil)
+			if err != nil {
+				t.Fatalf("Execute returned error: %v", err)
+			}
+			if result.Output["operation"] != tc.operation {
+				t.Fatalf("operation = %#v, want %s", result.Output["operation"], tc.operation)
+			}
+			if result.Output["status"] != tc.status {
+				t.Fatalf("status = %#v, want %s", result.Output["status"], tc.status)
+			}
+			if result.Output["external_effect"] != "none" {
+				t.Fatalf("external_effect = %#v, want none", result.Output["external_effect"])
+			}
+			assertNoTodoOutput(t, result.Output)
+		})
+	}
+}
+
 func assertNoTodoOutput(t *testing.T, output map[string]any) {
 	t.Helper()
 	for key, value := range output {

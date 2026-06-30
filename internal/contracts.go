@@ -47,7 +47,6 @@ func (p *platformPlugin) ContractRegistry() *pb.ContractRegistry {
 		moduleContract("platform.do_app", "workflow.plugins.platform.v1.DOAppConfig"),
 		moduleContract("platform.do_database", "workflow.plugins.platform.v1.DODatabaseConfig"),
 		moduleContract("app.container", "workflow.plugins.platform.v1.ContainerConfig"),
-		moduleContract("iac.state", "workflow.plugins.platform.v1.IaCStateConfig"),
 		moduleContract("argo.workflows", "workflow.plugins.platform.v1.ArgoWorkflowsConfig"),
 
 		// ── Step contracts ────────────────────────────────────────────────────
@@ -452,15 +451,6 @@ func (p *platformPlugin) CreateTypedModule(typeName, name string, config *anypb.
 				}
 				return newGenericModule(n, typeName, m), nil
 			}).CreateTypedModule(typeName, name, config)
-	case "iac.state":
-		return sdk.NewTypedModuleFactory(typeName, &platformv1.IaCStateConfig{},
-			func(n string, cfg *platformv1.IaCStateConfig) (sdk.ModuleInstance, error) {
-				m, err := protoToMap(cfg)
-				if err != nil {
-					return nil, err
-				}
-				return newIaCStateModule(n, m), nil
-			}).CreateTypedModule(typeName, name, config)
 	case "argo.workflows":
 		return sdk.NewTypedModuleFactory(typeName, &platformv1.ArgoWorkflowsConfig{},
 			func(n string, cfg *platformv1.ArgoWorkflowsConfig) (sdk.ModuleInstance, error) {
@@ -665,10 +655,27 @@ func typedRegionStep(typeName, name string, config *anypb.Any) (sdk.StepInstance
 		&platformv1.RegionStepConfig{},
 		&platformv1.RegionStepInput{},
 		func(_ context.Context, req sdk.TypedStepRequest[*platformv1.RegionStepConfig, *platformv1.RegionStepInput]) (*sdk.TypedStepResult[*platformv1.RegionStepOutput], error) {
-			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": req.Input.GetRegion()})
-			return &sdk.TypedStepResult[*platformv1.RegionStepOutput]{Output: &platformv1.RegionStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), RegionStatuses: map[string]string{req.Input.GetRegion(): stringValue(out["status"])}}}, nil
+			region := typedRegionTarget(req.Config.GetRegions(), req.Input.GetRegion())
+			out := platformIntentOutput(name, typeName, map[string]any{"module": req.Config.GetModule(), "resource": region})
+			statuses := map[string]string{}
+			if region != "" {
+				statuses[region] = stringValue(out["status"])
+			}
+			return &sdk.TypedStepResult[*platformv1.RegionStepOutput]{Output: &platformv1.RegionStepOutput{Status: stringValue(out["status"]), Message: typedIntentMessage(out), RegionStatuses: statuses}}, nil
 		},
 	).CreateTypedStep(typeName, name, config)
+}
+
+func typedRegionTarget(configRegions []string, inputRegion string) string {
+	if region := strings.TrimSpace(inputRegion); region != "" {
+		return region
+	}
+	for _, region := range configRegions {
+		if region = strings.TrimSpace(region); region != "" {
+			return region
+		}
+	}
+	return ""
 }
 
 func typedArgoStep(typeName, name string, config *anypb.Any) (sdk.StepInstance, error) {
