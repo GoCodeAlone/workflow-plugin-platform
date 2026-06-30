@@ -30,7 +30,7 @@
 |------|-------|-------|--------|
 | 1 | Make platform plugin functional as safe intent layer | Task 1, Task 2, Task 3, Task 4, Task 5, Task 6 | feat/platform-intent |
 
-**Status:** Draft
+**Status:** Locked 2026-06-30T00:00:00Z
 
 ## Declared Integration Matrix
 
