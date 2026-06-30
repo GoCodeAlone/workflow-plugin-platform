@@ -44,6 +44,41 @@ func TestGenericModuleDescribeRedactsSecretsRecursively(t *testing.T) {
 	}
 }
 
+func TestGenericModuleDescribeRedactsTypedStringMaps(t *testing.T) {
+	module := newGenericModule("prod", "platform.provider", map[string]any{
+		"settings": map[string]string{"api_key": "secret", "region": "sfo3"},
+	})
+
+	result, err := module.InvokeMethod("describe", nil)
+	if err != nil {
+		t.Fatalf("InvokeMethod describe returned error: %v", err)
+	}
+	config := result["config"].(map[string]any)
+	settings := config["settings"].(map[string]any)
+	if settings["api_key"] != redactedValue {
+		t.Fatalf("typed map api_key was not redacted: %#v", settings["api_key"])
+	}
+	if settings["region"] != "sfo3" {
+		t.Fatalf("safe typed map value changed: %#v", settings["region"])
+	}
+}
+
+func TestGenericModuleValidateRejectsInvalidAutoscalingRange(t *testing.T) {
+	module := newGenericModule("scale", "platform.autoscaling", map[string]any{"min_capacity": 5, "max_capacity": 2})
+
+	result, err := module.InvokeMethod("validate", nil)
+	if err != nil {
+		t.Fatalf("InvokeMethod validate returned error: %v", err)
+	}
+	if result["valid"] != false {
+		t.Fatalf("valid = %#v, want false", result["valid"])
+	}
+	issues := result["issues"].([]string)
+	if !containsStringValue(issues, "min_capacity must be less than or equal to max_capacity") {
+		t.Fatalf("issues = %#v", issues)
+	}
+}
+
 func TestGenericModuleValidateReportsIntentOnlyWarnings(t *testing.T) {
 	module := newGenericModule("", "platform.do_app", map[string]any{})
 
@@ -71,6 +106,33 @@ func TestGenericModuleUnknownMethodReturnsError(t *testing.T) {
 	module := newGenericModule("prod", "platform.context", nil)
 	if _, err := module.InvokeMethod("mutate", nil); err == nil {
 		t.Fatal("InvokeMethod unknown method returned nil error")
+	}
+}
+
+func TestIaCStateDeepCopiesNestedState(t *testing.T) {
+	module := newIaCStateModule("state", nil)
+	original := map[string]any{"nested": map[string]any{"image": "nginx"}}
+	if _, err := module.InvokeMethod("set_state", map[string]any{"key": "app", "value": original}); err != nil {
+		t.Fatalf("set_state returned error: %v", err)
+	}
+	original["nested"].(map[string]any)["image"] = "mutated"
+
+	got, err := module.InvokeMethod("get_state", map[string]any{"key": "app"})
+	if err != nil {
+		t.Fatalf("get_state returned error: %v", err)
+	}
+	value := got["value"].(map[string]any)
+	if value["nested"].(map[string]any)["image"] != "nginx" {
+		t.Fatalf("stored nested state was mutated: %#v", value)
+	}
+	value["nested"].(map[string]any)["image"] = "returned-mutation"
+	got, err = module.InvokeMethod("get_state", map[string]any{"key": "app"})
+	if err != nil {
+		t.Fatalf("get_state second read returned error: %v", err)
+	}
+	value = got["value"].(map[string]any)
+	if value["nested"].(map[string]any)["image"] != "nginx" {
+		t.Fatalf("returned nested state mutated store: %#v", value)
 	}
 }
 

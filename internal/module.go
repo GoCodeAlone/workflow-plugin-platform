@@ -3,6 +3,7 @@ package internal
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -144,7 +145,7 @@ func (m *iacStateModule) SetState(key string, value map[string]any) {
 	m.mu.Unlock()
 }
 
-func validateIntentModule(name, moduleType string, _ map[string]any) ([]string, []string) {
+func validateIntentModule(name, moduleType string, config map[string]any) ([]string, []string) {
 	issues := []string{}
 	warnings := []string{}
 	if strings.TrimSpace(name) == "" {
@@ -152,6 +153,18 @@ func validateIntentModule(name, moduleType string, _ map[string]any) ([]string, 
 	}
 	if strings.TrimSpace(moduleType) == "" {
 		issues = append(issues, "module type is required")
+	}
+	switch moduleType {
+	case "platform.autoscaling":
+		min, hasMin := intValue(config["min_capacity"])
+		max, hasMax := intValue(config["max_capacity"])
+		if hasMin && hasMax && min > max {
+			issues = append(issues, "min_capacity must be less than or equal to max_capacity")
+		}
+	case "platform.region_router":
+		if len(stringSliceValue(config["regions"])) == 0 {
+			issues = append(issues, "regions must contain at least one region")
+		}
 	}
 	if isProviderCompatibilityType(moduleType) {
 		warnings = append(warnings, fmt.Sprintf("%s is an intent-only compatibility alias; use %s for real %s mutation", moduleType, providerPluginFor(moduleType), providerNameFor(moduleType)))
@@ -217,7 +230,7 @@ func redactValue(value any) any {
 		}
 		return out
 	default:
-		return value
+		return redactReflectValue(value)
 	}
 }
 
@@ -232,13 +245,96 @@ func isSensitiveKey(key string) bool {
 	return false
 }
 
+func intValue(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int32:
+		return int(v), true
+	case int64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func stringSliceValue(value any) []string {
+	switch v := value.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s := strings.TrimSpace(stringValue(item)); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func redactReflectValue(value any) any {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() {
+		return value
+	}
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.Type().Key().Kind() != reflect.String {
+			return value
+		}
+		out := make(map[string]any, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			key := iter.Key().String()
+			if isSensitiveKey(key) {
+				out[key] = redactedValue
+				continue
+			}
+			out[key] = redactValue(iter.Value().Interface())
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		out := make([]any, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			out[i] = redactValue(rv.Index(i).Interface())
+		}
+		return out
+	default:
+		return value
+	}
+}
+
 func cloneMap(in map[string]any) map[string]any {
 	if in == nil {
 		return nil
 	}
-	out := make(map[string]any, len(in))
-	for key, value := range in {
-		out[key] = value
+	return deepCopyValue(in).(map[string]any)
+}
+
+func deepCopyValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = deepCopyValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = deepCopyValue(item)
+		}
+		return out
+	case []string:
+		out := make([]string, len(v))
+		copy(out, v)
+		return out
+	default:
+		return value
 	}
-	return out
 }

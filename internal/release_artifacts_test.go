@@ -20,7 +20,7 @@ func repoFile(t *testing.T, name string) string {
 	return ""
 }
 
-func TestPluginDownloadBasenamesMatchGoReleaserArchives(t *testing.T) {
+func TestPluginDownloadBasenamesMatchGoReleaserTemplate(t *testing.T) {
 	manifestBytes, err := os.ReadFile(repoFile(t, "plugin.json"))
 	if err != nil {
 		t.Fatalf("read plugin.json: %v", err)
@@ -44,6 +44,15 @@ func TestPluginDownloadBasenamesMatchGoReleaserArchives(t *testing.T) {
 	archiveTemplate := "name_template: \"{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}\""
 	if !strings.Contains(content, archiveTemplate) {
 		t.Fatalf("archive name_template does not match stable download basename convention")
+	}
+	hasWindowsDownload := false
+	for _, download := range manifest.Downloads {
+		if download.OS == "windows" {
+			hasWindowsDownload = true
+		}
+	}
+	if strings.Contains(content, "- windows") && !hasWindowsDownload {
+		t.Fatalf("GoReleaser builds Windows archives but plugin.json does not advertise Windows downloads")
 	}
 
 	for _, download := range manifest.Downloads {
