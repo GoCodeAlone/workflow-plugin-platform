@@ -10,7 +10,7 @@ permissions:
 
 jobs:
     release:
-        runs-on: [self-hosted, Linux, X64]
+        runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
               with:
@@ -74,7 +74,7 @@ jobs:
 
     notify-workflow-registry:
         name: Notify workflow-registry
-        runs-on: [self-hosted, Linux, X64]
+        runs-on: ubuntu-latest
         permissions:
             contents: read
         needs: release
