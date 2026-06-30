@@ -131,6 +131,32 @@ func TestReleaseArtifactVerifierRejectsMismatchedArchivePath(t *testing.T) {
 	}
 }
 
+func TestReleaseArtifactVerifierRejectsUnsupportedArchiveExtension(t *testing.T) {
+	tmp := t.TempDir()
+	pluginPath := filepath.Join(tmp, "plugin.json")
+	archivePath := filepath.Join(tmp, "workflow-plugin-platform_linux_amd64.tgz")
+	artifactsPath := filepath.Join(tmp, "artifacts.json")
+
+	plugin := `{"downloads":[{"url":"https://github.com/GoCodeAlone/workflow-plugin-platform/releases/latest/download/workflow-plugin-platform_linux_amd64.tgz"}]}`
+	if err := os.WriteFile(pluginPath, []byte(plugin), 0o644); err != nil {
+		t.Fatalf("write plugin fixture: %v", err)
+	}
+	writeTarGzWithPluginJSON(t, archivePath)
+	artifacts := `[{"type":"Archive","name":"workflow-plugin-platform_linux_amd64.tgz","path":"` + filepath.ToSlash(archivePath) + `"}]`
+	if err := os.WriteFile(artifactsPath, []byte(artifacts), 0o644); err != nil {
+		t.Fatalf("write artifacts fixture: %v", err)
+	}
+
+	cmd := exec.Command("sh", repoFile(t, filepath.Join("scripts", "verify-release-artifacts.sh")), pluginPath, artifactsPath)
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("verifier succeeded with unsupported archive extension; output=%s", output)
+	}
+	if !strings.Contains(string(output), "unsupported archive extension") {
+		t.Fatalf("verifier output = %q, want unsupported extension error", output)
+	}
+}
+
 func TestReleaseArtifactVerifierRejectsMissingArchivePath(t *testing.T) {
 	tmp := t.TempDir()
 	pluginPath := filepath.Join(tmp, "plugin.json")

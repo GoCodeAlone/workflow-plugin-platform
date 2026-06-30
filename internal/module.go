@@ -196,7 +196,10 @@ func regionValues(value any) ([]string, []string) {
 		}
 		return out, issues
 	default:
-		return nil, nil
+		if value == nil {
+			return nil, nil
+		}
+		return nil, []string{"regions must be a list of strings"}
 	}
 }
 

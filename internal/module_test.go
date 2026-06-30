@@ -72,6 +72,19 @@ func TestGenericModuleValidateRejectsFractionalAutoscalingCapacity(t *testing.T)
 	}
 }
 
+func TestGenericModuleValidateRejectsWrongRegionListType(t *testing.T) {
+	module := newGenericModule("router", "platform.region_router", map[string]any{"regions": "sfo3"})
+
+	result, err := module.InvokeMethod("validate", nil)
+	if err != nil {
+		t.Fatalf("InvokeMethod validate returned error: %v", err)
+	}
+	issues := result["issues"].([]string)
+	if !containsStringValue(issues, "regions must be a list of strings") {
+		t.Fatalf("issues = %#v", issues)
+	}
+}
+
 func TestGenericModuleValidateRejectsNonStringRegions(t *testing.T) {
 	module := newGenericModule("router", "platform.region_router", map[string]any{"regions": []any{"sfo3", 123}})
 

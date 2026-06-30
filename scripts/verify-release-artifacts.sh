@@ -51,7 +51,7 @@ for name in want:
         with zipfile.ZipFile(path) as archive:
             members = [os.path.basename(member) for member in archive.namelist()]
     else:
-        continue
+        raise SystemExit(f"unsupported archive extension for {name}")
     if "plugin.json" not in members:
         raise SystemExit(f"{name} does not contain plugin.json")
 
