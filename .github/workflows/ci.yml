@@ -55,7 +55,7 @@ jobs:
         run: git config --global url."https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
       - name: Validate strict plugin contracts
-        run: go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.20.1 plugin validate --file plugin.json --strict-contracts
+        go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin validate-contract --for-publish --tag v0.0.0 .
         env:
           GOPRIVATE: github.com/GoCodeAlone/*
           GONOSUMDB: github.com/GoCodeAlone/*
