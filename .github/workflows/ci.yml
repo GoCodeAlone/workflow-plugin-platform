@@ -40,33 +40,51 @@ jobs:
               env:
                   GOPRIVATE: github.com/GoCodeAlone/*
 
+            - name: Require the pinned Linux AMD64 target
+              run: test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+
+            - name: Install verified wfctl v0.83.3
+              uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
+              with:
+                  version: v0.83.3
+                  install-dir: ${{ runner.temp }}/wfctl-bin
+                  expected-sha256: b12aee41e84039239e51e74266022a13febf6ece1a49bcbfb28a110639265b29
+                  use-cache: 'false'
+                  skip-update: true
+                  token: ''
+
             - name: Test installed plugin layout
               run: |
                   layout="${RUNNER_TEMP}/workflow-plugin-platform-layout/workflow-plugin-platform"
                   mkdir -p "$layout"
                   cp bin/workflow-plugin-platform "$layout/workflow-plugin-platform"
                   cp plugin.json "$layout/plugin.json"
-                  go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin test "$layout"
+                  "$RUNNER_TEMP/wfctl-bin/wfctl" plugin test "$layout"
               env:
-                  GOPRIVATE: github.com/GoCodeAlone/*
-                  GONOSUMDB: github.com/GoCodeAlone/*
+                  WFCTL_NO_UPDATE_CHECK: "1"
 
     wfctl-strict-contracts:
         name: Strict Contract Validation
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
-
-            - uses: actions/setup-go@v5
               with:
-                  go-version-file: go.mod
-                  cache: true
+                  persist-credentials: false
 
-            - name: Configure Go private modules
-              run: git config --global url."https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
+            - name: Require the pinned Linux AMD64 target
+              run: test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+
+            - name: Install verified wfctl v0.83.3
+              uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
+              with:
+                  version: v0.83.3
+                  install-dir: ${{ runner.temp }}/wfctl-bin
+                  expected-sha256: b12aee41e84039239e51e74266022a13febf6ece1a49bcbfb28a110639265b29
+                  use-cache: 'false'
+                  skip-update: true
+                  token: ''
 
             - name: Validate strict plugin contracts
-              run: go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin validate-contract --for-publish --tag v0.0.0 .
+              run: '"${{ runner.temp }}/wfctl-bin/wfctl" plugin validate-contract --for-publish --tag v0.0.0 .'
               env:
-                  GOPRIVATE: github.com/GoCodeAlone/*
-                  GONOSUMDB: github.com/GoCodeAlone/*
+                  WFCTL_NO_UPDATE_CHECK: "1"
