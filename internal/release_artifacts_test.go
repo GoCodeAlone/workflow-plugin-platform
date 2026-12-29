@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func repoFile(t *testing.T, name string) string {
@@ -74,22 +77,105 @@ func TestPluginDownloadBasenamesMatchGoReleaserTemplate(t *testing.T) {
 	}
 }
 
-func TestCIWorkflowRunsInstalledLayoutPluginTest(t *testing.T) {
+func installedLayoutWorkflow(t *testing.T) string {
+	t.Helper()
 	workflow, err := os.ReadFile(repoFile(t, filepath.Join(".github", "workflows", "ci.yml")))
 	if err != nil {
 		t.Fatalf("read CI workflow: %v", err)
 	}
-	content := string(workflow)
-	for _, want := range []string{
-		"layout=\"${RUNNER_TEMP}/workflow-plugin-platform-layout/workflow-plugin-platform\"",
-		"cp bin/workflow-plugin-platform \"$layout/workflow-plugin-platform\"",
-		"cp plugin.json \"$layout/plugin.json\"",
-		"go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin test \"$layout\"",
+	return string(workflow)
+}
+
+func TestCIWorkflowRunsInstalledLayoutPluginTest(t *testing.T) {
+	if !hasVerifiedLayoutTest(installedLayoutWorkflow(t)) {
+		t.Fatal("jobs.test must install verified wfctl before testing the installed plugin layout")
+	}
+}
+
+func TestCIWorkflowRejectsUnverifiedLayoutTest(t *testing.T) {
+	workflow := installedLayoutWorkflow(t)
+	if !hasVerifiedLayoutTest(workflow) {
+		t.Fatal("unchanged workflow must pass before applying mutations")
+	}
+	const invocation = `"$RUNNER_TEMP/wfctl-bin/wfctl" plugin test "$layout"`
+	// Replace only the first occurrence. The other job retains a valid setup
+	// and must never satisfy the installed-layout job's admission checks.
+	for _, tc := range []struct{ name, from, to string }{
+		{"wrong-target", "Linux/X64", "Linux/ARM64"},
+		{"unpinned-action", "2e0915cc52dc050bd004dd2116ee151f5c243de7", "v1"},
+		{"wrong-version", "version: v0.83.3", "version: v0.83.4"},
+		{"wrong-directory", "wfctl-bin", "another-bin"},
+		{"wrong-digest", "expected-sha256: b12a", "expected-sha256: a12a"},
+		{"cache-enabled", "use-cache: 'false'", "use-cache: 'true'"},
+		{"update-enabled", "skip-update: true", "skip-update: false"},
+		{"implicit-token", "token: ''", "# omitted"},
+		{"different-layout", "workflow-plugin-platform-layout", "another-layout"},
+		{"missing-binary", `cp bin/workflow-plugin-platform`, `# cp bin/workflow-plugin-platform`},
+		{"missing-manifest", `cp plugin.json`, `# cp plugin.json`},
+		{"old-go-run", invocation, `go run github.com/GoCodeAlone/workflow/cmd/wfctl@v0.83.3 plugin test "$layout"`},
+		{"path-lookup", invocation, `wfctl plugin test "$layout"`},
+		{"suppressed-failure", invocation, invocation + " || true"},
+		{"skipped-layout", "name: Test installed plugin layout", "if: false"},
+		{"update-check", `WFCTL_NO_UPDATE_CHECK: "1"`, `WFCTL_NO_UPDATE_CHECK: "0"`},
 	} {
-		if !strings.Contains(content, want) {
-			t.Fatalf("CI workflow missing installed-layout command fragment %q", want)
+		t.Run(tc.name, func(t *testing.T) {
+			changed := strings.Replace(workflow, tc.from, tc.to, 1)
+			if changed == workflow {
+				t.Fatalf("mutation did not change %q", tc.from)
+			}
+			if hasVerifiedLayoutTest(changed) {
+				t.Fatalf("accepted mutation of %q", tc.from)
+			}
+		})
+	}
+}
+
+func hasVerifiedLayoutTest(content string) bool {
+	var workflow struct {
+		Jobs map[string]struct {
+			RunsOn          string `yaml:"runs-on"`
+			If              any
+			ContinueOnError any `yaml:"continue-on-error"`
+			Steps           []map[string]any
 		}
 	}
+	if err := yaml.Unmarshal([]byte(content), &workflow); err != nil {
+		return false
+	}
+	job := workflow.Jobs["test"]
+	if job.RunsOn != "ubuntu-latest" || job.If != nil || job.ContinueOnError != nil || len(job.Steps) < 3 {
+		return false
+	}
+	// Require the actual ordered executable steps, ignoring only their display
+	// names. This also rejects skipped steps and continue-on-error overrides.
+	steps := job.Steps[len(job.Steps)-3:]
+	for _, step := range steps {
+		delete(step, "name")
+	}
+	want := []map[string]any{
+		{"run": `test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64`},
+		{
+			"uses": "GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7",
+			"with": map[string]any{
+				"version":         "v0.83.3",
+				"install-dir":     "${{ runner.temp }}/wfctl-bin",
+				"expected-sha256": "b12aee41e84039239e51e74266022a13febf6ece1a49bcbfb28a110639265b29",
+				"use-cache":       "false",
+				"skip-update":     true,
+				"token":           "",
+			},
+		},
+		{
+			"run": `layout="${RUNNER_TEMP}/workflow-plugin-platform-layout/workflow-plugin-platform"
+mkdir -p "$layout"
+cp bin/workflow-plugin-platform "$layout/workflow-plugin-platform"
+cp plugin.json "$layout/plugin.json"
+"$RUNNER_TEMP/wfctl-bin/wfctl" plugin test "$layout"
+`,
+			"env": map[string]any{"WFCTL_NO_UPDATE_CHECK": "1"},
+		},
+	}
+	return reflect.DeepEqual(steps, want)
 }
 
 func TestReleaseWorkflowRunsGeneratedArtifactVerifier(t *testing.T) {
