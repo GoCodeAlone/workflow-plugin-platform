@@ -24,16 +24,23 @@ jobs:
             - name: Configure Go private modules
               run: git config --global url."https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
 
-            - name: Install wfctl v0.83.3
-              run: |
-                  mkdir -p "${RUNNER_TEMP}/wfctl-bin"
-                  curl -sSfL -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-                    -o "${RUNNER_TEMP}/wfctl-bin/wfctl" \
-                    "https://github.com/GoCodeAlone/workflow/releases/download/v0.83.3/wfctl-linux-amd64"
-                  chmod +x "${RUNNER_TEMP}/wfctl-bin/wfctl"
+            - name: Require the pinned Linux AMD64 target
+              run: test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+
+            - name: Install verified wfctl v0.83.3
+              uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
+              with:
+                  version: v0.83.3
+                  install-dir: ${{ runner.temp }}/wfctl-bin
+                  expected-sha256: b12aee41e84039239e51e74266022a13febf6ece1a49bcbfb28a110639265b29
+                  use-cache: 'false'
+                  skip-update: true
+                  token: ''
 
             - name: Validate plugin contract for publish (pre-build)
-              run: "${{ runner.temp }}/wfctl-bin/wfctl plugin validate-contract --for-publish --tag ${{ github.ref_name }} ."
+              run: '"${{ runner.temp }}/wfctl-bin/wfctl" plugin validate-contract --for-publish --tag "$GITHUB_REF_NAME" .'
+              env:
+                  WFCTL_NO_UPDATE_CHECK: "1"
 
             - name: Run GoReleaser
               uses: goreleaser/goreleaser-action@v7
@@ -61,10 +68,14 @@ jobs:
                     exit 1
                   fi
                   "${{ runner.temp }}/wfctl-bin/wfctl" plugin verify-capabilities --binary "$BIN" .
+              env:
+                  WFCTL_NO_UPDATE_CHECK: "1"
 
             - name: Verify shipped plugin.json carries tag (post-build)
               run: |
-                  "${{ runner.temp }}/wfctl-bin/wfctl" plugin validate-contract --for-publish --tag ${{ github.ref_name }} --release-dir . .
+                  "${{ runner.temp }}/wfctl-bin/wfctl" plugin validate-contract --for-publish --tag "$GITHUB_REF_NAME" --release-dir . .
+              env:
+                  WFCTL_NO_UPDATE_CHECK: "1"
 
             - name: Publish GitHub release
               if: ${{ success() }}
